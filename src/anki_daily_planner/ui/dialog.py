@@ -2,16 +2,19 @@
 PyQt Dialog for displaying the Daily Study Plan.
 """
 from aqt import mw
-from aqt.qt import QDialog, QVBoxLayout, QLabel, QTextBrowser, QPushButton, Qt
+from aqt.qt import QDialog, QVBoxLayout, QHBoxLayout, QLabel, QTextBrowser, QPushButton, QSlider, Qt
 from ..data.stats import get_due_counts_by_deck, get_average_review_times
 from ..planner import generate_study_plan
 
 class PlannerDialog(QDialog):
-    def __init__(self, plan_data, parent=None):
+    def __init__(self, deck_counts, deck_averages, global_avg, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Daily Study Plan")
-        self.resize(600, 500)
-        self.plan_data = plan_data
+        self.resize(600, 550)
+        
+        self.deck_counts = deck_counts
+        self.deck_averages = deck_averages
+        self.global_avg = global_avg
         
         layout = QVBoxLayout()
         
@@ -20,10 +23,26 @@ class PlannerDialog(QDialog):
         header.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(header)
         
+        # Simulator Control
+        self.sim_label = QLabel("<b>Speed Simulator:</b> Actual Speed")
+        layout.addWidget(self.sim_label)
+        
+        sim_layout = QHBoxLayout()
+        self.sim_slider = QSlider(Qt.Orientation.Horizontal)
+        
+        actual_s = self.global_avg / 1000.0
+        self.sim_slider.setRange(50, 600) # 5.0s to 60.0s
+        self.sim_slider.setValue(int(actual_s * 10))
+        self.sim_slider.valueChanged.connect(self.on_slider_change)
+        
+        sim_layout.addWidget(QLabel("🚀 Faster"))
+        sim_layout.addWidget(self.sim_slider)
+        sim_layout.addWidget(QLabel("Slower 🐢"))
+        layout.addLayout(sim_layout)
+        
         # Content
-        content = QTextBrowser()
-        content.setHtml(self._generate_html(plan_data))
-        layout.addWidget(content)
+        self.content = QTextBrowser()
+        layout.addWidget(self.content)
         
         # Close Button
         btn = QPushButton("Got it!")
@@ -31,6 +50,29 @@ class PlannerDialog(QDialog):
         layout.addWidget(btn)
         
         self.setLayout(layout)
+        
+        # Initial render
+        self.target_s_value = None
+        self.on_slider_change()
+        
+    def on_slider_change(self):
+        target_s = self.sim_slider.value() / 10.0
+        actual_s = self.global_avg / 1000.0
+        
+        # Snap to actual if close
+        if abs(target_s - actual_s) < 0.5:
+            self.sim_label.setText(f"<b>Speed Simulator:</b> {actual_s:.1f} s/card (100% - Actual Speed)")
+            self.target_s_value = None
+        else:
+            speed_percent = (actual_s / target_s) * 100.0
+            self.sim_label.setText(f"<b>Speed Simulator:</b> {target_s:.1f} s/card ({speed_percent:.0f}% speed)")
+            self.target_s_value = target_s
+            
+        self.update_view()
+
+    def update_view(self):
+        plan_data = generate_study_plan(self.deck_counts, self.deck_averages, self.global_avg, self.target_s_value)
+        self.content.setHtml(self._generate_html(plan_data))
         
     def _generate_html(self, data):
         is_dark = mw.pm.night_mode()
@@ -68,9 +110,20 @@ class PlannerDialog(QDialog):
         <div class="summary">
             You have <b>{data['total_cards']} cards</b> due today.<br>
             Raw Estimate: {data['base_minutes']:.1f} minutes.<br>
-            <span class="highlight">Fatigue-Adjusted Estimate: {data['adjusted_minutes']:.1f} minutes.</span>
-        </div>
         """
+        
+        if data.get('simulated'):
+            saved = data['actual_adjusted_minutes'] - data['adjusted_minutes']
+            html += f"""
+            <span class="highlight">⚡ Simulated Estimate: {data['adjusted_minutes']:.1f} minutes.</span><br>
+            <i>(You would save {saved:.1f} minutes compared to your actual speed of {data['actual_adjusted_minutes']:.1f} min!)</i>
+            """
+        else:
+            html += f"""
+            <span class="highlight">Fatigue-Adjusted Estimate: {data['adjusted_minutes']:.1f} minutes.</span>
+            """
+            
+        html += "</div>"
         
         if data['adjusted_minutes'] > data['base_minutes']:
             html += f"""
@@ -106,9 +159,6 @@ def show_planner_dialog():
     deck_counts = get_due_counts_by_deck(mw.col)
     deck_averages, global_avg = get_average_review_times(mw.col, days_history=30)
     
-    # 2. Generate Plan
-    plan_data = generate_study_plan(deck_counts, deck_averages, global_avg)
-    
-    # 3. Show UI
-    dialog = PlannerDialog(plan_data, mw)
+    # 2. Show UI
+    dialog = PlannerDialog(deck_counts, deck_averages, global_avg, mw)
     dialog.exec()
