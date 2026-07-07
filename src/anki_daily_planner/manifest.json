@@ -1,0 +1,11 @@
+{
+    "name": "Anki Daily Planner",
+    "package": "anki_daily_planner",
+    "version": "1.0.0",
+    "ankiweb_id": "",
+    "author": "Mohammad Hemmati",
+    "description": "A learning-science based planner that estimates your daily review time (accounting for cognitive fatigue) and generates an optimal study schedule.",
+    "conflicts": [],
+    "min_point_version": 45,
+    "max_point_version": 66
+}
