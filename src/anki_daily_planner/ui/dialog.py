@@ -3,11 +3,12 @@ PyQt Dialog for displaying the Daily Study Plan.
 """
 from aqt import mw
 from aqt.qt import QDialog, QVBoxLayout, QHBoxLayout, QLabel, QTextBrowser, QPushButton, QSlider, Qt
-from ..data.stats import get_due_counts_by_deck, get_average_review_times
+from ..data.stats import get_due_counts_by_deck, get_average_review_times, get_retention_rates
 from ..planner import generate_study_plan
 
 class PlannerDialog(QDialog):
-    def __init__(self, deck_counts, deck_averages, global_avg, parent=None):
+    def __init__(self, deck_counts, deck_averages, global_avg,
+                 deck_retentions, global_retention, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Daily Study Plan")
         self.resize(600, 550)
@@ -15,6 +16,8 @@ class PlannerDialog(QDialog):
         self.deck_counts = deck_counts
         self.deck_averages = deck_averages
         self.global_avg = global_avg
+        self.deck_retentions = deck_retentions
+        self.global_retention = global_retention
         
         layout = QVBoxLayout()
         
@@ -71,7 +74,10 @@ class PlannerDialog(QDialog):
         self.update_view()
 
     def update_view(self):
-        plan_data = generate_study_plan(self.deck_counts, self.deck_averages, self.global_avg, self.target_s_value)
+        plan_data = generate_study_plan(
+            self.deck_counts, self.deck_averages, self.global_avg,
+            self.deck_retentions, self.global_retention,
+            self.target_s_value)
         self.content.setHtml(self._generate_html(plan_data))
         
     def _generate_html(self, data):
@@ -83,6 +89,7 @@ class PlannerDialog(QDialog):
             .summary { background: #1e3a5f; padding: 15px; border-radius: 8px; margin-bottom: 20px; }
             .highlight { font-weight: bold; color: #80c2ff; font-size: 1.1em; }
             .warning { background: #5c4000; color: #ffeb99; padding: 10px; border-radius: 6px; margin: 10px 0; }
+            .info { background: #1a3a2a; color: #a3d9b1; padding: 10px; border-radius: 6px; margin: 10px 0; }
             .block { background: #3a3a3a; border: 1px solid #555; padding: 12px; margin-bottom: 10px; border-radius: 6px; }
             .block-title { font-weight: bold; color: #e0e0e0; font-size: 1.1em; margin-bottom: 5px; }
             table { width: 100%; border-collapse: collapse; margin-top: 20px; }
@@ -95,6 +102,7 @@ class PlannerDialog(QDialog):
             .summary { background: #f0f7ff; padding: 15px; border-radius: 8px; margin-bottom: 20px; }
             .highlight { font-weight: bold; color: #0056b3; font-size: 1.1em; }
             .warning { background: #fff3cd; color: #856404; padding: 10px; border-radius: 6px; margin: 10px 0; }
+            .info { background: #d4edda; color: #155724; padding: 10px; border-radius: 6px; margin: 10px 0; }
             .block { background: #f8f9fa; border: 1px solid #dee2e6; padding: 12px; margin-bottom: 10px; border-radius: 6px; }
             .block-title { font-weight: bold; color: #2c3e50; font-size: 1.1em; margin-bottom: 5px; }
             table { width: 100%; border-collapse: collapse; margin-top: 20px; }
@@ -131,6 +139,16 @@ class PlannerDialog(QDialog):
                 ⚠️ <b>High Volume Detected:</b> Your plan includes a cognitive fatigue buffer because reviewing {data['total_cards']} cards decreases your speed over time. 
             </div>
             """
+        
+        # Retention overhead info
+        retention_rate = data.get('retention_rate')
+        overhead = data.get('retention_overhead_minutes', 0)
+        if retention_rate is not None and overhead > 0.1:
+            html += f"""
+            <div class="info">
+                📊 <b>30-day Retention: {retention_rate*100:.0f}%</b> → re-reviews add ~<b>{overhead:.1f} min</b> to your session.
+            </div>
+            """
             
         html += "<h3>Recommended Spaced Schedule</h3>"
         html += "<p><i>To maximize retention, distribute these blocks across the day and interleave (mix) your decks within each block.</i></p>"
@@ -146,10 +164,11 @@ class PlannerDialog(QDialog):
         html += """
         <h3>Deck Breakdown</h3>
         <table>
-            <tr><th>Deck</th><th>Due</th><th>Avg Speed (s/card)</th><th>Est. Time (min)</th></tr>
+            <tr><th>Deck</th><th>Due</th><th>Avg Speed (s/card)</th><th>Retention</th><th>Est. Time (min)</th></tr>
         """
         for est in data['deck_estimates']:
-            html += f"<tr><td>{est['name']}</td><td>{est['count']}</td><td>{est['avg_seconds']:.1f}</td><td>{est['estimated_minutes']:.1f}</td></tr>"
+            ret_str = f"{est['retention']*100:.0f}%" if est.get('retention') is not None else "—"
+            html += f"<tr><td>{est['name']}</td><td>{est['count']}</td><td>{est['avg_seconds']:.1f}</td><td>{ret_str}</td><td>{est['estimated_minutes']:.1f}</td></tr>"
             
         html += "</table>"
         return html
@@ -158,7 +177,10 @@ def show_planner_dialog():
     # 1. Get Data
     deck_counts = get_due_counts_by_deck(mw.col)
     deck_averages, global_avg = get_average_review_times(mw.col, days_history=30)
+    deck_retentions, global_retention = get_retention_rates(mw.col, days_history=30)
     
     # 2. Show UI
-    dialog = PlannerDialog(deck_counts, deck_averages, global_avg, mw)
+    dialog = PlannerDialog(deck_counts, deck_averages, global_avg,
+                           deck_retentions, global_retention, mw)
     dialog.exec()
+

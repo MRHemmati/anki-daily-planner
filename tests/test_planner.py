@@ -2,7 +2,14 @@
 Tests for the planner algorithm.
 """
 import pytest
-from anki_daily_planner.planner import calculate_fatigue_adjusted_time, generate_study_plan
+from anki_daily_planner.planner import (
+    calculate_fatigue_adjusted_time,
+    calculate_retention_overhead,
+    generate_study_plan,
+)
+
+
+# --- Principle 1: Cognitive Fatigue ---
 
 def test_fatigue_penalty_low_volume():
     """No penalty for under 100 cards."""
@@ -22,10 +29,37 @@ def test_fatigue_penalty_max_cap():
     adjusted = calculate_fatigue_adjusted_time(100.0, 1000)
     assert adjusted == 130.0
 
+
+# --- Principle 4: Retention Overhead ---
+
+def test_retention_overhead_perfect():
+    """100% retention means zero re-review overhead."""
+    overhead = calculate_retention_overhead(30.0, 1.0)
+    assert overhead == 0.0
+
+def test_retention_overhead_90pct():
+    """90% retention: overhead = 30 * (0.1/0.9) * 0.5 ≈ 1.667 min."""
+    overhead = calculate_retention_overhead(30.0, 0.90)
+    assert round(overhead, 2) == 1.67
+
+def test_retention_overhead_70pct():
+    """70% retention (clamped floor): overhead = 30 * (0.3/0.7) * 0.5 ≈ 6.43 min."""
+    overhead = calculate_retention_overhead(30.0, 0.70)
+    assert round(overhead, 2) == 6.43
+
+def test_retention_overhead_custom_discount():
+    """Custom retry_time_discount changes the overhead proportionally."""
+    overhead = calculate_retention_overhead(30.0, 0.90, retry_time_discount=1.0)
+    # Without discount: 30 * (0.1/0.9) * 1.0 = 3.333
+    assert round(overhead, 2) == 3.33
+
+
+# --- Study Plan Generation ---
+
 def test_generate_study_plan():
     deck_counts = {
-        1: {"name": "Deck A", "count": 200},
-        2: {"name": "Deck B", "count": 100},
+        1: {"name": "Deck A", "count": 200, "new_count": 0, "review_count": 200},
+        2: {"name": "Deck B", "count": 100, "new_count": 0, "review_count": 100},
     }
     deck_averages = {
         1: 10000, # 10 seconds per card
@@ -43,6 +77,10 @@ def test_generate_study_plan():
     # Total Base = 53.33 mins
     assert round(plan["base_minutes"], 2) == 53.33
     
+    # Without retention data, no retention overhead
+    assert plan["retention_rate"] is None
+    assert plan["retention_overhead_minutes"] == 0.0
+    
     # Adjusted Time: 300 cards -> 200 extra -> 10% penalty
     # 53.33 * 1.10 = 58.66 mins
     assert round(plan["adjusted_minutes"], 2) == 58.67
@@ -51,3 +89,59 @@ def test_generate_study_plan():
     assert len(plan["blocks"]) == 2
     assert plan["blocks"][0]["label"] == "Block 1 (Morning)"
     assert round(plan["blocks"][0]["duration"], 1) == 29.3
+
+def test_plan_with_retention():
+    """Retention data adds overhead to the estimate."""
+    deck_counts = {
+        1: {"name": "Deck A", "count": 100, "new_count": 10, "review_count": 90},
+    }
+    deck_averages = {1: 10000}  # 10s per card
+    global_avg = 10000
+    deck_retentions = {1: 0.90}
+    global_retention = 0.90
+    
+    plan = generate_study_plan(deck_counts, deck_averages, global_avg,
+                               deck_retentions, global_retention)
+    
+    assert plan["retention_rate"] == 0.90
+    
+    # Review cards: 90 * 10s = 900s = 15 min
+    # Retention overhead: 15 * (0.1/0.9) * 0.5 = 0.833 min
+    assert round(plan["retention_overhead_minutes"], 2) == 0.83
+    
+    # Base: 100 * 10s = 16.67 min
+    # With overhead: 16.67 + 0.83 = 17.50 min
+    # Under 100 cards: no fatigue penalty
+    assert round(plan["adjusted_minutes"], 2) == 17.50
+
+def test_plan_without_retention_backward_compat():
+    """Without retention data, plan works exactly as before."""
+    deck_counts = {
+        1: {"name": "Deck A", "count": 50, "new_count": 5, "review_count": 45},
+    }
+    deck_averages = {1: 10000}
+    global_avg = 10000
+    
+    plan = generate_study_plan(deck_counts, deck_averages, global_avg)
+    
+    assert plan["retention_rate"] is None
+    assert plan["retention_overhead_minutes"] == 0.0
+    # 50 * 10s = 8.33 min, no fatigue (under 100 cards)
+    assert round(plan["adjusted_minutes"], 2) == 8.33
+
+def test_plan_new_cards_excluded_from_retention():
+    """New cards should not contribute to retention overhead."""
+    deck_counts = {
+        1: {"name": "Deck A", "count": 100, "new_count": 100, "review_count": 0},
+    }
+    deck_averages = {1: 10000}
+    global_avg = 10000
+    deck_retentions = {1: 0.80}
+    global_retention = 0.80
+    
+    plan = generate_study_plan(deck_counts, deck_averages, global_avg,
+                               deck_retentions, global_retention)
+    
+    # All new cards, no review cards → no retention overhead
+    assert plan["retention_overhead_minutes"] == 0.0
+
