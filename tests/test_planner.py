@@ -7,6 +7,7 @@ from anki_daily_planner.planner import (
     calculate_fatigue_adjusted_time,
     calculate_retention_overhead,
     generate_study_plan,
+    get_fatigue_adjustment,
 )
 
 
@@ -49,14 +50,15 @@ def test_adaptive_fatigue_profile_weights_session_bins():
 def test_build_fatigue_profile_learns_personal_slowdown_start():
     """Synthetic sessions with later slowdowns should produce an adaptive profile."""
     rows = []
-    timestamp = 1_700_000_000_000
+    base_timestamp = 1_704_110_400_000
+    day_ms = 24 * 60 * 60 * 1000
 
-    for _session in range(4):
+    for day in range(5):
+        timestamp = base_timestamp + (day * day_ms)
         for position in range(1, 601):
             review_time_ms = 10000 if position <= 400 else 11000
             rows.append((timestamp, 1, review_time_ms, 1))
             timestamp += review_time_ms + 1000
-        timestamp += 25 * 60 * 1000
 
     profile = build_fatigue_profile_from_rows(
         rows,
@@ -65,9 +67,112 @@ def test_build_fatigue_profile_learns_personal_slowdown_start():
     )
 
     assert profile["source"] == "adaptive"
-    assert profile["long_sessions_analyzed"] == 4
+    assert profile["long_sessions_analyzed"] == 5
+    assert profile["long_days_analyzed"] == 5
     assert 400 <= profile["slowdown_start"] <= 450
-    assert profile["bins"][4]["multiplier"] >= 1.09
+    assert profile["aggregation"] == "day-median-dose"
+    assert max(fatigue_bin["multiplier"] for fatigue_bin in profile["bins"]) >= 1.09
+
+def test_build_fatigue_profile_uses_minimum_dose_unit_for_lower_volume_user():
+    """10% of typical daily volume is floored so tiny count changes do not jump."""
+    rows = []
+    base_timestamp = 1_704_110_400_000
+    day_ms = 24 * 60 * 60 * 1000
+
+    for day in range(5):
+        timestamp = base_timestamp + (day * day_ms)
+        for position in range(1, 121):
+            review_time_ms = 10000 if position <= 100 else 11000
+            rows.append((timestamp, 1, review_time_ms, 1))
+            timestamp += review_time_ms + 1000
+
+    profile = build_fatigue_profile_from_rows(
+        rows,
+        days_history=30,
+        session_gap_minutes=20,
+    )
+
+    assert profile["source"] == "adaptive"
+    assert profile["typical_daily_reviews"] == 120
+    assert profile["dose_unit"] == 25
+
+def test_build_fatigue_profile_dose_penalties_come_from_revlog():
+    """Dose-band multipliers should follow observed slowdown ratios from revlog."""
+    rows = []
+    base_timestamp = 1_704_110_400_000
+    day_ms = 24 * 60 * 60 * 1000
+
+    for day in range(5):
+        timestamp = base_timestamp + (day * day_ms)
+        for position in range(1, 501):
+            if position <= 100:
+                review_time_ms = 10000
+            elif position <= 200:
+                review_time_ms = 11000
+            elif position <= 300:
+                review_time_ms = 12000
+            else:
+                review_time_ms = 13000
+            rows.append((timestamp, 1, review_time_ms, 1))
+            timestamp += review_time_ms + 1000
+
+    profile = build_fatigue_profile_from_rows(
+        rows,
+        days_history=30,
+        session_gap_minutes=20,
+    )
+
+    assert profile["source"] == "adaptive"
+    assert profile["typical_daily_reviews"] == 500
+    assert profile["dose_unit"] == 50
+    assert profile["aggregation"] == "day-median-dose"
+
+    observed_multipliers = [
+        fatigue_bin["multiplier"]
+        for fatigue_bin in profile["bins"]
+        if fatigue_bin["start"] >= profile["slowdown_start"]
+    ]
+    assert 1.1 in observed_multipliers
+    assert 1.2 in observed_multipliers
+    assert 1.3 in observed_multipliers
+
+    multiplier_150 = get_fatigue_adjustment(150, profile)["multiplier"]
+    multiplier_300 = get_fatigue_adjustment(300, profile)["multiplier"]
+    multiplier_500 = get_fatigue_adjustment(500, profile)["multiplier"]
+    assert multiplier_150 < multiplier_300 < multiplier_500
+
+def test_build_fatigue_profile_does_not_overweight_one_large_day():
+    """One unusual high-volume day should not dominate many normal days."""
+    rows = []
+    base_timestamp = 1_704_110_400_000
+    day_ms = 24 * 60 * 60 * 1000
+    timestamp = base_timestamp
+
+    # A single unusual day with three long, slow sessions.
+    for _session in range(3):
+        for position in range(1, 251):
+            review_time_ms = 10000 if position <= 100 else 16000
+            rows.append((timestamp, 1, review_time_ms, 1))
+            timestamp += review_time_ms + 1000
+        timestamp += 25 * 60 * 1000
+
+    # Ten ordinary days with normal-sized sessions.
+    for day in range(1, 11):
+        timestamp = base_timestamp + (day * day_ms)
+        for _position in range(1, 101):
+            rows.append((timestamp, 1, 10000, 1))
+            timestamp += 11000
+
+    profile = build_fatigue_profile_from_rows(
+        rows,
+        days_history=30,
+        session_gap_minutes=20,
+    )
+
+    assert profile["source"] == "default"
+    assert profile["reason"] == "not enough long review days"
+    assert profile["long_sessions_analyzed"] == 3
+    assert profile["long_days_analyzed"] == 1
 
 
 # --- Principle 4: Retention Overhead ---

@@ -147,7 +147,9 @@ class PlannerDialog(QDialog):
         if data.get('fatigue_source') == 'adaptive':
             days = fatigue_profile.get('days_history', 30)
             sessions = fatigue_profile.get('sessions_analyzed', 0)
+            review_days = fatigue_profile.get('days_analyzed', 0)
             reviews = fatigue_profile.get('reviews_analyzed', 0)
+            dose_unit = fatigue_profile.get('dose_unit')
             slowdown_start = fatigue_profile.get('slowdown_start')
             confidence = fatigue_profile.get('confidence', 'medium')
 
@@ -165,8 +167,10 @@ class PlannerDialog(QDialog):
             html += f"""
             <div class="info">
                 <b>Personal fatigue model:</b> {fatigue_sentence}<br>
-                <span class="small">Learned from {reviews} reviews across {sessions} sessions
-                ({confidence} confidence). Today's fatigue buffer is ~<b>{fatigue_buffer:.1f} min</b>
+                <span class="small">Learned conservatively from {reviews} reviews across {sessions} sessions
+                on {review_days} days
+                ({confidence} confidence). Dose unit: ~<b>{dose_unit} cards</b>; dose penalties come from
+                observed revlog slowdowns. Today's fatigue buffer is ~<b>{fatigue_buffer:.1f} min</b>
                 ({data.get('fatigue_multiplier', 1.0):.2f}x).</span>
             </div>
             """
