@@ -1,10 +1,10 @@
 # Daily Study Planner (Learning Science Edition)
 
-An Anki add-on designed by a learning scientist that moves beyond simple math. It calculates your daily review time by accounting for **cognitive fatigue** and generates an actionable, **spaced-repetition study schedule**.
+An Anki add-on designed to calculates your daily review time by accounting for **cognitive fatigue** and generates an actionable, **spaced-repetition study schedule**.
 
 ## 🧠 How It Works (The Methodology)
 
-Most Anki time estimators use a simple formula: `Total Cards × Average Speed`. However, human cognition doesn't work like a calculator. The 400th card you review will naturally take longer than the 10th card because of mental fatigue. 
+Most Anki time estimators use a simple formula: `Total Cards × Average Speed`. However, human cognition doesn't work like a calculator (not always!). The 400th card you review will naturally take longer than the 10th card because of mental fatigue. 
 
 This add-on implements three core cognitive science principles:
 
@@ -27,5 +27,13 @@ Instead of telling you to study "Deck A" and then "Deck B", the planner suggests
 - **True Limits:** Directly interfaces with Anki's internal scheduler tree to perfectly respect your daily limits (e.g., if you set a deck's daily limit to 0, it contributes 0 time to your estimate).
 - **Dark Mode Support:** The UI seamlessly and automatically matches your Anki/OS dark mode preferences.
 
+## What it is supposed to do:
+⏱️ Estimates today's review time from your actual per-deck speed
+🧠 The Adaptive Fatigue Multiplier learned from your past sessions
+📊 NEW: Uses your retention rate to predict re-review overhead
+📅 Splits your session into ~30-min spaced blocks
+🚀 Speed Simulator — slide to see time savings at a faster pace
+
 ## 🚀 Installation
 *(Add AnkiWeb download instructions or GitHub clone instructions here)*
+*Go to Tools → Daily Study Plan*
