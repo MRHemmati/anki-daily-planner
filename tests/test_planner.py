@@ -2,6 +2,7 @@
 Tests for the planner algorithm.
 """
 import pytest
+from anki_daily_planner.data.stats import build_fatigue_profile_from_rows
 from anki_daily_planner.planner import (
     calculate_fatigue_adjusted_time,
     calculate_retention_overhead,
@@ -28,6 +29,45 @@ def test_fatigue_penalty_max_cap():
     # 1000 cards = +45% theoretically, but capped at 30%
     adjusted = calculate_fatigue_adjusted_time(100.0, 1000)
     assert adjusted == 130.0
+
+def test_adaptive_fatigue_profile_weights_session_bins():
+    """A learned profile applies position-bin multipliers across the session."""
+    profile = {
+        "source": "adaptive",
+        "bins": [
+            {"start": 1, "end": 100, "multiplier": 1.0, "samples": 100},
+            {"start": 101, "end": 200, "multiplier": 1.1, "samples": 100},
+            {"start": 201, "end": None, "multiplier": 1.2, "samples": 100},
+        ],
+    }
+
+    adjusted = calculate_fatigue_adjusted_time(30.0, 300, profile)
+
+    # Weighted multiplier: (100*1.0 + 100*1.1 + 100*1.2) / 300 = 1.10
+    assert round(adjusted, 2) == 33.0
+
+def test_build_fatigue_profile_learns_personal_slowdown_start():
+    """Synthetic sessions with later slowdowns should produce an adaptive profile."""
+    rows = []
+    timestamp = 1_700_000_000_000
+
+    for _session in range(4):
+        for position in range(1, 601):
+            review_time_ms = 10000 if position <= 400 else 11000
+            rows.append((timestamp, 1, review_time_ms, 1))
+            timestamp += review_time_ms + 1000
+        timestamp += 25 * 60 * 1000
+
+    profile = build_fatigue_profile_from_rows(
+        rows,
+        days_history=30,
+        session_gap_minutes=20,
+    )
+
+    assert profile["source"] == "adaptive"
+    assert profile["long_sessions_analyzed"] == 4
+    assert 400 <= profile["slowdown_start"] <= 450
+    assert profile["bins"][4]["multiplier"] >= 1.09
 
 
 # --- Principle 4: Retention Overhead ---
@@ -145,3 +185,31 @@ def test_plan_new_cards_excluded_from_retention():
     # All new cards, no review cards → no retention overhead
     assert plan["retention_overhead_minutes"] == 0.0
 
+def test_generate_plan_uses_adaptive_fatigue_profile():
+    """Study plans use an adaptive fatigue profile when one is available."""
+    deck_counts = {
+        1: {"name": "Deck A", "count": 300, "new_count": 0, "review_count": 300},
+    }
+    deck_averages = {1: 10000}
+    global_avg = 10000
+    profile = {
+        "source": "adaptive",
+        "bins": [
+            {"start": 1, "end": 100, "multiplier": 1.0, "samples": 100},
+            {"start": 101, "end": 200, "multiplier": 1.1, "samples": 100},
+            {"start": 201, "end": None, "multiplier": 1.2, "samples": 100},
+        ],
+    }
+
+    plan = generate_study_plan(
+        deck_counts,
+        deck_averages,
+        global_avg,
+        fatigue_profile=profile,
+    )
+
+    assert plan["fatigue_source"] == "adaptive"
+    assert plan["fatigue_profile"] is profile
+    assert round(plan["fatigue_multiplier"], 2) == 1.10
+    assert round(plan["fatigue_buffer_minutes"], 2) == 5.0
+    assert round(plan["adjusted_minutes"], 2) == 55.0

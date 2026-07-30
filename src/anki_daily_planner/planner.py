@@ -4,21 +4,87 @@ Applies principles of Cognitive Fatigue, Distributed Practice (Spacing Effect),
 Interleaving, and Retention Overhead.
 """
 
-def calculate_fatigue_adjusted_time(base_minutes, total_cards):
+DEFAULT_FATIGUE_THRESHOLD = 100
+DEFAULT_FATIGUE_PENALTY_PER_100 = 0.05
+DEFAULT_FATIGUE_CAP = 0.30
+
+
+def _default_fatigue_multiplier(total_cards):
+    if total_cards <= DEFAULT_FATIGUE_THRESHOLD:
+        return 1.0
+
+    extra_hundreds = (total_cards - DEFAULT_FATIGUE_THRESHOLD) / 100.0
+    penalty_percent = min(
+        extra_hundreds * DEFAULT_FATIGUE_PENALTY_PER_100,
+        DEFAULT_FATIGUE_CAP,
+    )
+    return 1.0 + penalty_percent
+
+
+def _learned_fatigue_multiplier(total_cards, fatigue_profile):
+    if not fatigue_profile or fatigue_profile.get("source") != "adaptive":
+        return None
+
+    bins = fatigue_profile.get("bins") or []
+    if total_cards <= 0 or not bins:
+        return None
+
+    weighted_multiplier = 0.0
+    covered_cards = 0
+    last_multiplier = 1.0
+
+    for fatigue_bin in bins:
+        start = int(fatigue_bin.get("start", 1))
+        end = fatigue_bin.get("end")
+        multiplier = max(float(fatigue_bin.get("multiplier", 1.0)), 1.0)
+        last_multiplier = multiplier
+
+        if total_cards < start:
+            break
+
+        effective_end = total_cards if end is None else min(int(end), total_cards)
+        cards_in_bin = max(0, effective_end - start + 1)
+        if cards_in_bin == 0:
+            continue
+
+        weighted_multiplier += cards_in_bin * multiplier
+        covered_cards += cards_in_bin
+
+    if covered_cards < total_cards:
+        weighted_multiplier += (total_cards - covered_cards) * last_multiplier
+        covered_cards = total_cards
+
+    if covered_cards == 0:
+        return None
+
+    return max(weighted_multiplier / covered_cards, 1.0)
+
+
+def get_fatigue_adjustment(total_cards, fatigue_profile=None):
+    learned_multiplier = _learned_fatigue_multiplier(total_cards, fatigue_profile)
+    if learned_multiplier is not None:
+        return {
+            "source": "adaptive",
+            "multiplier": learned_multiplier,
+            "profile": fatigue_profile,
+        }
+
+    return {
+        "source": "default",
+        "multiplier": _default_fatigue_multiplier(total_cards),
+        "profile": fatigue_profile,
+    }
+
+
+def calculate_fatigue_adjusted_time(base_minutes, total_cards, fatigue_profile=None):
     """
     Principle 1: Cognitive Fatigue
     Human attention and processing speed degrade over a continuous session.
-    This applies a non-linear fatigue penalty for high volume days.
+    This applies a learned session-fatigue profile when enough personal history
+    exists, otherwise it falls back to the original conservative default curve.
     """
-    # Base cognitive threshold is roughly 100 cards before speed degradation begins
-    if total_cards <= 100:
-        return base_minutes
-        
-    # Apply a 5% cognitive load penalty per 100 cards, capped at a 30% absolute reduction in speed
-    extra_hundreds = (total_cards - 100) / 100.0
-    penalty_percent = min(extra_hundreds * 0.05, 0.30)
-    
-    return base_minutes * (1.0 + penalty_percent)
+    adjustment = get_fatigue_adjustment(total_cards, fatigue_profile)
+    return base_minutes * adjustment["multiplier"]
 
 def calculate_retention_overhead(base_minutes, retention_rate, retry_time_discount=0.5):
     """
@@ -44,7 +110,7 @@ def calculate_retention_overhead(base_minutes, retention_rate, retry_time_discou
 
 def generate_study_plan(deck_counts, deck_averages, global_avg,
                         deck_retentions=None, global_retention=None,
-                        target_speed_s=None):
+                        target_speed_s=None, fatigue_profile=None):
     """
     Generates a structured plan based on due cards and average times.
     """
@@ -110,13 +176,14 @@ def generate_study_plan(deck_counts, deck_averages, global_avg,
         
     base_minutes = base_time_ms / 60000.0
     retention_overhead_minutes = total_retention_overhead_ms / 60000.0
-    adjusted_minutes = calculate_fatigue_adjusted_time(
-        base_minutes + retention_overhead_minutes, total_cards)
+    pre_fatigue_minutes = base_minutes + retention_overhead_minutes
+    fatigue_adjustment = get_fatigue_adjustment(total_cards, fatigue_profile)
+    adjusted_minutes = pre_fatigue_minutes * fatigue_adjustment["multiplier"]
     
     actual_base_minutes = actual_base_time_ms / 60000.0
     actual_retention_overhead_minutes = actual_retention_overhead_ms / 60000.0
-    actual_adjusted_minutes = calculate_fatigue_adjusted_time(
-        actual_base_minutes + actual_retention_overhead_minutes, total_cards)
+    actual_pre_fatigue_minutes = actual_base_minutes + actual_retention_overhead_minutes
+    actual_adjusted_minutes = actual_pre_fatigue_minutes * fatigue_adjustment["multiplier"]
     
     # Weighted average retention for display
     avg_retention = (weighted_retention_sum / weighted_retention_cards
@@ -149,10 +216,13 @@ def generate_study_plan(deck_counts, deck_averages, global_avg,
         "base_minutes": base_minutes,
         "adjusted_minutes": adjusted_minutes,
         "actual_adjusted_minutes": actual_adjusted_minutes,
+        "fatigue_source": fatigue_adjustment["source"],
+        "fatigue_profile": fatigue_adjustment["profile"],
+        "fatigue_multiplier": fatigue_adjustment["multiplier"],
+        "fatigue_buffer_minutes": adjusted_minutes - pre_fatigue_minutes,
         "retention_rate": avg_retention,
         "retention_overhead_minutes": retention_overhead_minutes,
         "deck_estimates": deck_estimates,
         "blocks": blocks,
         "simulated": target_speed_s is not None
     }
-

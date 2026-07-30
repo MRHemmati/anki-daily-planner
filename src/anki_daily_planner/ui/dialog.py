@@ -3,12 +3,17 @@ PyQt Dialog for displaying the Daily Study Plan.
 """
 from aqt import mw
 from aqt.qt import QDialog, QVBoxLayout, QHBoxLayout, QLabel, QTextBrowser, QPushButton, QSlider, Qt
-from ..data.stats import get_due_counts_by_deck, get_average_review_times, get_retention_rates
+from ..data.stats import (
+    get_average_review_times,
+    get_due_counts_by_deck,
+    get_fatigue_profile,
+    get_retention_rates,
+)
 from ..planner import generate_study_plan
 
 class PlannerDialog(QDialog):
     def __init__(self, deck_counts, deck_averages, global_avg,
-                 deck_retentions, global_retention, parent=None):
+                 deck_retentions, global_retention, fatigue_profile, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Daily Study Plan")
         self.resize(600, 550)
@@ -18,6 +23,7 @@ class PlannerDialog(QDialog):
         self.global_avg = global_avg
         self.deck_retentions = deck_retentions
         self.global_retention = global_retention
+        self.fatigue_profile = fatigue_profile
         
         layout = QVBoxLayout()
         
@@ -77,7 +83,8 @@ class PlannerDialog(QDialog):
         plan_data = generate_study_plan(
             self.deck_counts, self.deck_averages, self.global_avg,
             self.deck_retentions, self.global_retention,
-            self.target_s_value)
+            target_speed_s=self.target_s_value,
+            fatigue_profile=self.fatigue_profile)
         self.content.setHtml(self._generate_html(plan_data))
         
     def _generate_html(self, data):
@@ -90,6 +97,7 @@ class PlannerDialog(QDialog):
             .highlight { font-weight: bold; color: #80c2ff; font-size: 1.1em; }
             .warning { background: #5c4000; color: #ffeb99; padding: 10px; border-radius: 6px; margin: 10px 0; }
             .info { background: #1a3a2a; color: #a3d9b1; padding: 10px; border-radius: 6px; margin: 10px 0; }
+            .small { font-size: 0.9em; opacity: 0.86; }
             .block { background: #3a3a3a; border: 1px solid #555; padding: 12px; margin-bottom: 10px; border-radius: 6px; }
             .block-title { font-weight: bold; color: #e0e0e0; font-size: 1.1em; margin-bottom: 5px; }
             table { width: 100%; border-collapse: collapse; margin-top: 20px; }
@@ -103,6 +111,7 @@ class PlannerDialog(QDialog):
             .highlight { font-weight: bold; color: #0056b3; font-size: 1.1em; }
             .warning { background: #fff3cd; color: #856404; padding: 10px; border-radius: 6px; margin: 10px 0; }
             .info { background: #d4edda; color: #155724; padding: 10px; border-radius: 6px; margin: 10px 0; }
+            .small { font-size: 0.9em; opacity: 0.86; }
             .block { background: #f8f9fa; border: 1px solid #dee2e6; padding: 12px; margin-bottom: 10px; border-radius: 6px; }
             .block-title { font-weight: bold; color: #2c3e50; font-size: 1.1em; margin-bottom: 5px; }
             table { width: 100%; border-collapse: collapse; margin-top: 20px; }
@@ -133,10 +142,40 @@ class PlannerDialog(QDialog):
             
         html += "</div>"
         
-        if data['adjusted_minutes'] > data['base_minutes']:
+        fatigue_buffer = data.get('fatigue_buffer_minutes', 0)
+        fatigue_profile = data.get('fatigue_profile') or {}
+        if data.get('fatigue_source') == 'adaptive':
+            days = fatigue_profile.get('days_history', 30)
+            sessions = fatigue_profile.get('sessions_analyzed', 0)
+            reviews = fatigue_profile.get('reviews_analyzed', 0)
+            slowdown_start = fatigue_profile.get('slowdown_start')
+            confidence = fatigue_profile.get('confidence', 'medium')
+
+            if slowdown_start is not None:
+                fatigue_sentence = (
+                    f"Based on your last {days} days, your slowdown usually "
+                    f"starts around <b>~{slowdown_start} cards/session</b>."
+                )
+            else:
+                fatigue_sentence = (
+                    f"Based on your last {days} days, there is no reliable "
+                    "slowdown point yet; your learned curve is close to flat."
+                )
+
+            html += f"""
+            <div class="info">
+                <b>Personal fatigue model:</b> {fatigue_sentence}<br>
+                <span class="small">Learned from {reviews} reviews across {sessions} sessions
+                ({confidence} confidence). Today's fatigue buffer is ~<b>{fatigue_buffer:.1f} min</b>
+                ({data.get('fatigue_multiplier', 1.0):.2f}x).</span>
+            </div>
+            """
+        elif fatigue_buffer > 0.1:
+            reason = fatigue_profile.get('reason', 'not enough personal long-session history')
             html += f"""
             <div class="warning">
-                ⚠️ <b>High Volume Detected:</b> Your plan includes a cognitive fatigue buffer because reviewing {data['total_cards']} cards decreases your speed over time. 
+                ⚠️ <b>High Volume Detected:</b> Your plan uses the default fatigue curve because
+                there is {reason}. Reviewing {data['total_cards']} cards may decrease your speed over time.
             </div>
             """
         
@@ -178,9 +217,10 @@ def show_planner_dialog():
     deck_counts = get_due_counts_by_deck(mw.col)
     deck_averages, global_avg = get_average_review_times(mw.col, days_history=30)
     deck_retentions, global_retention = get_retention_rates(mw.col, days_history=30)
+    fatigue_profile = get_fatigue_profile(mw.col, days_history=30)
     
     # 2. Show UI
     dialog = PlannerDialog(deck_counts, deck_averages, global_avg,
-                           deck_retentions, global_retention, mw)
+                           deck_retentions, global_retention,
+                           fatigue_profile, mw)
     dialog.exec()
-

@@ -8,11 +8,12 @@ Most Anki time estimators use a simple formula: `Total Cards × Average Speed`. 
 
 This add-on implements three core cognitive science principles:
 
-### 1. The Fatigue Multiplier
-The algorithm securely parses your past 30 days of review history (`revlog`) to find your exact baseline speed for *each specific deck*. 
-- For the first 100 cards, it uses your true baseline speed.
-- For every 100 cards *after* the first 100, the engine applies a non-linear **Cognitive Fatigue Penalty** (adding a 5% time penalty per 100 cards, capped at 30%). 
-- This results in a highly accurate, realistic time estimate for heavy review days.
+### 1. The Adaptive Fatigue Multiplier
+The algorithm securely parses your past 30 days of review history (`revlog`) to find your exact baseline speed for *each specific deck*. It also reconstructs your review sessions and learns whether your answer speed slows down later in a session.
+- It splits review history into sessions after long breaks.
+- It normalizes review time by deck and review type so difficult decks do not masquerade as fatigue.
+- When there is enough long-session history, it learns a personal non-linear fatigue curve and shows a transparent message such as: "Based on your last 30 days, your slowdown usually starts around ~420 cards/session."
+- When there is not enough data yet, it falls back to the conservative default curve: no penalty for the first 100 cards, then +5% per extra 100 cards, capped at +30%.
 
 ### 2. Distributed Practice (Spacing Effect)
 Cramming 3 hours of reviews into one sitting is terrible for long-term retention. Rather than giving you a massive block of time, the planner algorithm divides your total fatigue-adjusted time into manageable **~30-minute focus blocks**. 
