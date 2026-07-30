@@ -28,12 +28,12 @@ Instead of telling you to study "Deck A" and then "Deck B", the planner suggests
 - **Dark Mode Support:** The UI seamlessly and automatically matches your Anki/OS dark mode preferences.
 
 ## What it is supposed to do:
-⏱️ Estimates today's review time from your actual per-deck speed
-🧠 The Adaptive Fatigue Multiplier learned from your past sessions
-📊 NEW: Uses your retention rate to predict re-review overhead
-📅 Splits your session into ~30-min spaced blocks
-🚀 Speed Simulator — slide to see time savings at a faster pace
+- ⏱️ Estimates today's review time from your actual per-deck speed
+- 🧠 The Adaptive Fatigue Multiplier learned from your past sessions
+- 📊 NEW: Uses your retention rate to predict re-review overhead
+- 📅 Splits your session into ~30-min spaced blocks
+- 🚀 Speed Simulator — slide to see time savings at a faster pace
 
 ## 🚀 Installation
-*(Add AnkiWeb download instructions or GitHub clone instructions here)*
-*Go to Tools → Daily Study Plan*
+- *(Add AnkiWeb download instructions or GitHub clone instructions here)*
+- *Go to Tools → Daily Study Plan*
