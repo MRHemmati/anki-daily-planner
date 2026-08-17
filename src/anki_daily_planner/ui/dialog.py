@@ -2,7 +2,7 @@
 PyQt Dialog for displaying the Daily Study Plan.
 """
 from aqt import mw
-from aqt.qt import QDialog, QVBoxLayout, QHBoxLayout, QLabel, QTextBrowser, QPushButton, QSlider, Qt
+from aqt.qt import QDialog, QVBoxLayout, QHBoxLayout, QLabel, QTextBrowser, QPushButton, QSlider, Qt, QCheckBox, QScrollArea, QWidget, QFrame
 from ..data.stats import (
     get_average_review_times,
     get_due_counts_by_deck,
@@ -16,7 +16,7 @@ class PlannerDialog(QDialog):
                  deck_retentions, global_retention, fatigue_profile, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Daily Study Plan")
-        self.resize(600, 550)
+        self.resize(600, 650)
         
         self.deck_counts = deck_counts
         self.deck_averages = deck_averages
@@ -49,6 +49,39 @@ class PlannerDialog(QDialog):
         sim_layout.addWidget(QLabel("Slower 🐢"))
         layout.addLayout(sim_layout)
         
+        # Deck Filter
+        filter_header = QHBoxLayout()
+        filter_header.addWidget(QLabel("<b>📋 Decks:</b>"))
+        select_all_btn = QPushButton("All")
+        select_all_btn.setFixedWidth(40)
+        select_all_btn.clicked.connect(self._select_all_decks)
+        select_none_btn = QPushButton("None")
+        select_none_btn.setFixedWidth(50)
+        select_none_btn.clicked.connect(self._select_no_decks)
+        filter_header.addWidget(select_all_btn)
+        filter_header.addWidget(select_none_btn)
+        filter_header.addStretch()
+        layout.addLayout(filter_header)
+        
+        self.deck_checkboxes = {}
+        checkbox_container = QWidget()
+        checkbox_layout = QVBoxLayout(checkbox_container)
+        checkbox_layout.setContentsMargins(4, 2, 4, 2)
+        checkbox_layout.setSpacing(2)
+        for did, data in sorted(deck_counts.items(), key=lambda x: x[1]["name"]):
+            cb = QCheckBox(f"{data['name']}  ({data['count']} cards)")
+            cb.setChecked(True)
+            cb.stateChanged.connect(self._on_deck_toggle)
+            checkbox_layout.addWidget(cb)
+            self.deck_checkboxes[did] = cb
+        
+        deck_scroll = QScrollArea()
+        deck_scroll.setWidget(checkbox_container)
+        deck_scroll.setWidgetResizable(True)
+        deck_scroll.setMaximumHeight(90)
+        deck_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        layout.addWidget(deck_scroll)
+        
         # Content
         self.content = QTextBrowser()
         layout.addWidget(self.content)
@@ -79,9 +112,37 @@ class PlannerDialog(QDialog):
             
         self.update_view()
 
+    def _get_active_deck_counts(self):
+        return {did: self.deck_counts[did]
+                for did, cb in self.deck_checkboxes.items()
+                if cb.isChecked()}
+
+    def _select_all_decks(self):
+        for cb in self.deck_checkboxes.values():
+            cb.blockSignals(True)
+            cb.setChecked(True)
+            cb.blockSignals(False)
+        self.update_view()
+
+    def _select_no_decks(self):
+        for cb in self.deck_checkboxes.values():
+            cb.blockSignals(True)
+            cb.setChecked(False)
+            cb.blockSignals(False)
+        self.update_view()
+
+    def _on_deck_toggle(self):
+        self.update_view()
+
     def update_view(self):
+        active_counts = self._get_active_deck_counts()
+        if not active_counts:
+            self.content.setHtml(
+                "<p style='text-align:center; color:#888; padding:40px;'>"
+                "Select at least one deck above.</p>")
+            return
         plan_data = generate_study_plan(
-            self.deck_counts, self.deck_averages, self.global_avg,
+            active_counts, self.deck_averages, self.global_avg,
             self.deck_retentions, self.global_retention,
             target_speed_s=self.target_s_value,
             fatigue_profile=self.fatigue_profile)
